@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Órbita Py — aprende Python pilotando una nave</title>
+  <meta name="description" content="Juego interactivo para aprender a programar en Python pilotando una nave espacial. Escribe código, ejecuta y vuela.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <header class="barra">
+    <div class="marca">
+      <svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="21" fill="none" stroke="#1c3350" stroke-width="2"/>
+        <ellipse cx="24" cy="24" rx="21" ry="8" fill="none" stroke="#35e0ff" stroke-width="1.5" opacity="0.55" transform="rotate(-24 24 24)"/>
+        <path d="M24 8 L31 30 L24 25 L17 30 Z" fill="#35e0ff"/>
+        <circle cx="24" cy="24" r="2.4" fill="#ffc857"/>
+      </svg>
+      <div class="marca-texto">
+        <h1>ÓRBITA <span>PY</span></h1>
+        <p class="sub">Consola de vuelo · se pilota con Python</p>
+      </div>
+    </div>
+    <div class="barra-derecha">
+      <button id="btn-ayuda" class="btn" title="Ver todas las funciones disponibles">📚 Funciones</button>
+      <button id="btn-debug" class="btn-debug activo" aria-pressed="true"
+        title="Modo test: pulsa para desbloquear todos los niveles">🔓 Todo desbloqueado</button>
+      <div class="velocidad" role="group" aria-label="Velocidad de la animación">
+        <span class="velocidad-titulo">Animación</span>
+        <button class="btn-velocidad" data-ms="340" title="Lenta">🐢</button>
+        <button class="btn-velocidad activo" data-ms="200" title="Normal">▶</button>
+        <button class="btn-velocidad" data-ms="90" title="Rápida">⚡</button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="niveles" class="chips" aria-label="Misiones"></nav>
+
+  <main class="control">
+
+    <section class="panel panel-mision" aria-label="Briefing de la misión">
+      <p class="panel-etiqueta">Misión</p>
+      <h2 id="mision-nombre"></h2>
+      <p id="mision-concepto" class="concepto"></p>
+      <h3 class="mini-titulo">Objetivo</h3>
+      <p id="mision-objetivo" class="objetivo"></p>
+      <button id="btn-pista" class="btn btn-pista" aria-expanded="false" aria-controls="pista-detalle">💡 Ver pista</button>
+      <details id="pista-detalle">
+        <p id="mision-pista" class="pista"></p>
+      </details>
+      <div id="teoria-zona" class="teoria-zona oculto">
+        <button id="btn-teoria" class="btn btn-teoria" aria-expanded="false" aria-controls="teoria-detalle">📖 Apuntes de teoría</button>
+        <details id="teoria-detalle">
+          <p id="teoria-titulo" class="teoria-titulo"></p>
+          <p id="teoria-texto" class="teoria-texto"></p>
+          <pre id="teoria-ejemplo" class="teoria-ejemplo"></pre>
+          <button id="btn-teoria-ejemplo" class="btn btn-teoria-ejemplo">⚡ Probar ejemplo</button>
+        </details>
+      </div>
+      <div class="acciones-mision">
+        <button id="btn-restablecer" class="btn" title="Vuelve a la plantilla del nivel">↺ Restablecer</button>
+        <button id="btn-solucion" class="btn" title="Carga la solución en el editor">Ver solución</button>
+        <button id="btn-reset-progreso" class="btn btn-peligro"
+          title="Borra el progreso guardado y vuelve al nivel 1 con todo bloqueado">⟲ Reiniciar progreso</button>
+      </div>
+    </section>
+
+    <section class="panel panel-vuelo" aria-label="Vista del juego">
+      <div id="hud" class="hud oculto" title="Mineral recogido con minar()">⬢ <span id="hud-recursos">0</span> mineral</div>
+      <canvas id="lienzo" width="704" height="528" role="img"
+        aria-label="Campo espacial con la nave, rocas, estrellas y la base"></canvas>
+      <ul class="leyenda">
+        <li><span class="dot dot-roca"></span> Roca · choca, o destrúyela con <code>disparar()</code></li>
+        <li><span class="dot dot-estrella"></span> Estrella · bonus de la misión</li>
+        <li><span class="dot dot-meta"></span> Base · tu objetivo</li>
+      </ul>
+    </section>
+
+    <section class="panel panel-codigo" aria-label="Editor de código">
+      <p class="panel-etiqueta">Código de vuelo</p>
+      <div class="editor-wrap">
+        <div id="gutter" class="gutter" aria-hidden="true"></div>
+        <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off"
+          aria-label="Editor de código Python"></textarea>
+        <div id="autocompletar" class="autocompletar oculto" role="listbox" aria-label="Sugerencias de código"></div>
+      </div>
+      <div class="barra-ejecutar">
+        <button id="btn-ejecutar" class="btn btn-primario btn-grande">▶ Ejecutar <kbd>Ctrl+Enter</kbd></button>
+        <button id="btn-parar" class="btn btn-grande btn-parar oculto" title="Detener la animación en curso">■ Parar</button>
+      </div>
+      <p class="panel-etiqueta consola-etiqueta">Consola</p>
+      <div id="consola" class="consola" aria-live="polite"></div>
+    </section>
+
+    <div id="divisor" class="panel-divisor" role="separator" aria-orientation="vertical"
+      aria-label="Redimensionar los paneles de Misión y Código" tabindex="0"
+      title="Arrastra para redimensionar · con foco: ← → mueve el ancho, Inicio/Fin lo ajusta al mínimo/máximo">
+      <span class="divisor-puntos" aria-hidden="true"><i></i><i></i><i></i></span>
+    </div>
+
+  </main>
+
+  <footer class="pie">
+    <p><kbd>Tab</kbd> sangría de 4 espacios · <kbd>Ctrl+Enter</kbd> ejecutar · el progreso se guarda en este navegador</p>
+  </footer>
+
+  <div id="overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="overlay-titulo">
+    <div class="overlay-caja">
+      <h2 id="overlay-titulo"></h2>
+      <p id="overlay-mensaje"></p>
+      <div id="overlay-botones" class="overlay-botones"></div>
+    </div>
+  </div>
+
+  <div id="ayuda-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="ayuda-titulo">
+    <div class="overlay-caja ayuda-caja">
+      <div class="ayuda-cabecera">
+        <h2 id="ayuda-titulo">📚 Funciones disponibles</h2>
+        <button id="ayuda-cerrar" class="ayuda-cerrar" aria-label="Cerrar ayuda" title="Cerrar">×</button>
+      </div>
+      <input id="ayuda-buscar" class="ayuda-buscar" type="search" placeholder="Buscar función…" aria-label="Buscar en la ayuda" autocomplete="off">
+      <div id="ayuda-cuerpo" class="ayuda-cuerpo"></div>
+    </div>
+  </div>
+
+  <script src="js/interprete.js"></script>
+  <script src="js/juego.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
