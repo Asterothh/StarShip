@@ -147,17 +147,23 @@ class Simulacion {
     return partes.join(' y ');
   }
 
-  /* La nave gana si está en la meta Y cumple el requisito del nivel.
-     Si falta el requisito, no hay victoria y se avisa una sola vez. */
+  /* Durante la ejecución NUNCA se marca victoria (la nave puede pasar por
+     encima de la meta sin ganar): solo se avisa una sola vez si la nave está
+     en la meta y falta el requisito del nivel. La victoria real se evalúa en
+     finalizar(), cuando el código del jugador termina de ejecutarse. */
   comprobarVictoria() {
-    if (this.victoria) return;
     if (!this.enMeta()) return;
-    if (this.requisitoCumplido()) {
-      this.victoria = true;
-    } else if (!this.avisoIncompleto && this.alImprimir) {
+    if (!this.requisitoCumplido() && !this.avisoIncompleto && this.alImprimir) {
       this.avisoIncompleto = true;
       this.alImprimir('Objetivo incompleto: ' + this.requisitoPendiente());
     }
+  }
+
+  /* Victory is evaluated ONLY when the player's code has finished running:
+     passing over the meta mid-run does not win; the ship must END on the
+     meta (plus level requirement). */
+  finalizar() {
+    this.victoria = this.enMeta() && this.requisitoCumplido();
   }
 
   /* minar(): recolecta la estrella de la celda delante sin mover la nave.
@@ -653,7 +659,7 @@ print(botin, len(botin))`,
     nombre: 'La obra del sector',
     concepto: 'Diccionarios y construir()',
     objetivo: 'Mina todo el mineral del pasillo, llénalo en un diccionario y construye la obra de la base.',
-    pista: 'inventario = {"mineral": 0}; en el bucle, si hay_estrella(): minar() e inventario["mineral"] += 1. Al llegar a la base (hay obra) usa construir(): cuesta 5 de mineral.',
+    pista: 'inventario = {"mineral": 0}; en el bucle, si hay_estrella(): minar() e inventario["mineral"] += 1. Al llegar a la base (hay obra) usa construir(): cuesta 5 recursos de tu nave. Recuerda: construir() usa los recursos del HUD (los que suma minar()), no el diccionario inventario.',
     plantilla: `# La base tiene una OBRA que reconstruir.
 # Los DICCIONARIOS guardan valores con nombre:
 #
@@ -686,7 +692,7 @@ construir()
     requisito: { construido: true },
     teoria: {
       titulo: 'Diccionarios',
-      texto: 'Un diccionario asocia claves con valores: inventario = {"mineral": 0}. Lee y escribe con inventario["mineral"]. minar() añade recursos a la nave y construir() los gasta para levantar una obra: estás sobre ella y tienes el mineral suficiente.',
+      texto: 'Un diccionario asocia claves con valores: inventario = {"mineral": 0}. Lee y escribe con inventario["mineral"]. minar() añade recursos a la nave y construir() los gasta para levantar una obra: tienes que estar sobre ella y tener recursos suficientes. Ojo: construir() consume los recursos que tu nave ha minado (los que ves en el HUD), no el diccionario inventario. Ese diccionario es un ejercicio de Python para practicar; lo que de verdad paga la obra son los recursos de la nave.',
       ejemplo: `inventario = {"mineral": 0}
 inventario["mineral"] += 5
 print(inventario)`,
@@ -697,7 +703,7 @@ print(inventario)`,
     nombre: 'Misión final del ingeniero',
     concepto: 'Todo mezclado: def + listas + diccionarios + obra',
     objetivo: 'Rompe el muro con disparar(), mina las 3 estrellas guardando cada posición, y construye la obra en la base.',
-    pista: 'Crea recoger_estrella() que devuelva minar() si hay_estrella() y None si no. Dentro del bucle: pos = recoger_estrella(), si pos != None añádela a botin, dispara si hay_roca() y avanza. Al final construir() y hablar().',
+    pista: 'Crea recoger_estrella() que devuelva minar() si hay_estrella() y None si no. Dentro del bucle: pos = recoger_estrella(), si pos != None añádela a botin, dispara si hay_roca() y avanza. Al final construir() y hablar(). Ojo: construir() se paga con los recursos de la nave (los del HUD), no con el diccionario inventario.',
     plantilla: `# MISIÓN FINAL DEL INGENIERO: un muro de
 # rocas bloquea el pasillo, hay 3 estrellas
 # que MINAR (no basta con pasar por ellas)
@@ -742,7 +748,7 @@ hablar("¡Misión completa, capitán!")
     requisito: { construido: true, estrellasRecogidas: 3 },
     teoria: {
       titulo: 'Funciones que devuelven valores',
-      texto: 'Una función puede devolver un dato con return: lo que escribas después de return viaja hasta quien la llamó. Si la función termina sin return (o return None), devuelve None. Así recoger_estrella() devuelve la posición minada… o None si no había nada.',
+      texto: 'Una función puede devolver un dato con return: lo que escribas después de return viaja hasta quien la llamó. Si la función termina sin return (o return None), devuelve None. Así recoger_estrella() devuelve la posición minada… o None si no había nada. Y recuerda: construir() consume los recursos que tu nave ha minado (los que ves en el HUD), no el diccionario inventario; ese diccionario es solo un ejercicio de Python.',
       ejemplo: `def doble(n):
     return n * 2
 

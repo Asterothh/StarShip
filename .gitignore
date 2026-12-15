@@ -1,0 +1,5 @@
+# Material de herramienta de agentes (sesiones e instrucciones internas);
+# no forma parte del juego ni de los tests.
+.opencode/
+AGENTS.md
+test/

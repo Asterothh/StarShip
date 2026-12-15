@@ -943,7 +943,10 @@ code {
       'codigo';
   }
   .panel-divisor { display: none; }
-  .panel-vuelo { position: relative; } /* en móvil deja de ser sticky, pero sigue anclando el .hud */
+  .panel-vuelo {
+    position: relative; /* en móvil deja de ser sticky, pero sigue anclando el .hud */
+    scroll-margin-top: 14px; /* al ejecutar, el scroll a este panel deja el mismo aire que el gap de la rejilla */
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

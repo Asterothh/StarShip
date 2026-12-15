@@ -62,7 +62,15 @@ function tokenize(texto, linea) {
     if (/[A-Za-z_]/.test(c)) {
       let j = i;
       while (j < texto.length && /[A-Za-z0-9_]/.test(texto[j])) j++;
-      tokens.push({ tipo: 'NOMBRE', valor: texto.slice(i, j), linea });
+      const nombre = texto.slice(i, j);
+      // f-strings: la palabra «f» pegada a una cadena de texto.
+      if (nombre === 'f' && (texto[j] === '"' || texto[j] === "'")) {
+        throw new PyError(
+          'Órbita Py no admite f-strings. Usa print("Hola " + nombre) para unir textos y valores',
+          linea
+        );
+      }
+      tokens.push({ tipo: 'NOMBRE', valor: nombre, linea });
       i = j;
       continue;
     }
@@ -80,6 +88,28 @@ function tokenize(texto, linea) {
       tokens.push({ tipo: 'OP', valor: c, linea });
       i++;
       continue;
+    }
+
+    // Punto: este intérprete no tiene atributos ni métodos. Si el punto
+    // sigue a un nombre o a un texto, es una llamada tipo lista.append(x)
+    // → mensaje didáctico en vez del genérico «carácter inesperado».
+    if (c === '.') {
+      const anterior = tokens[tokens.length - 1];
+      if (anterior && (anterior.tipo === 'NOMBRE' || anterior.tipo === 'CADENA')) {
+        let j = i + 1;
+        while (j < texto.length && /[A-Za-z0-9_]/.test(texto[j])) j++;
+        const metodo = texto.slice(i + 1, j);
+        if (metodo) {
+          const ejemplo = anterior.tipo === 'NOMBRE'
+            ? `${anterior.valor}.${metodo}()`
+            : `texto.${metodo}()`;
+          throw new PyError(
+            `Órbita Py no tiene métodos como ${ejemplo}. Para listas usa: lista = lista + [nuevo]. Para textos usa len(texto) y rangos.`,
+            linea
+          );
+        }
+      }
+      throw new PyError(`Carácter inesperado: «${c}»`, linea);
     }
 
     throw new PyError(`Carácter inesperado: «${c}»`, linea);
@@ -156,7 +186,17 @@ class ParserExpr {
     }
     if (t && t.tipo === 'OP' && ['==', '!=', '<=', '>=', '<', '>'].includes(t.valor)) {
       this.pos++;
-      return { tipo: 'comparacion', op: t.valor, izq, der: this.suma(), linea: this.linea };
+      const der = this.suma();
+      // Comparaciones encadenadas (a < b < c): no se admiten; mejor un
+      // mensaje didáctico que un error críptico posterior.
+      const t2 = this.actual();
+      if (t2 && t2.tipo === 'OP' && ['==', '!=', '<=', '>=', '<', '>'].includes(t2.valor)) {
+        throw new PyError(
+          'Órbita Py no admite comparaciones encadenadas como a < b < c. Usa (a < b) and (b < c).',
+          this.linea
+        );
+      }
+      return { tipo: 'comparacion', op: t.valor, izq, der, linea: this.linea };
     }
     return izq;
   }
@@ -1011,6 +1051,15 @@ class Interprete {
       }
 
       case 'llamada': {
+        // input() no existe: mensaje didáctico concreto (salvo que el
+        // programa haya definido su propia función «input»).
+        if (n.fn && n.fn.tipo === 'variable' && n.fn.n === 'input' &&
+            entornoGet(entorno, 'input') === undefined) {
+          throw new PyError(
+            'Órbita Py no tiene input(): el programa no puede pedir datos al jugador. Usa variables o paso de argumentos en funciones.',
+            n.linea
+          );
+        }
         const fn = this.evaluar(n.fn, entorno);
         const args = n.args.map((a) => this.evaluar(a, entorno));
         if (fn && fn.nativo) return fn.fn(args, n.linea);

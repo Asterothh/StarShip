@@ -4,6 +4,7 @@
 'use strict';
 
 const CLAVE_PROGRESO = 'orbitapy-progreso';
+const CLAVE_SONIDO = 'orbitapy-sonido';
 const CELDA = 44;              // píxeles lógicos por celda
 const DIR_A_ANG = [0, 90, 180, 270]; // dir -> ángulo en grados (canvas)
 
@@ -12,9 +13,10 @@ const $ = (sel) => document.querySelector(sel);
 const estado = {
   nivelActual: 0,
   progreso: 0,          // último nivel superado (0 = ninguno)
-  desbloquearTodo: true, // modo test (solo sesión): desbloquea todos los niveles; NO se persiste
+  desbloquearTodo: false, // modo test (solo sesión): desbloquea todos los niveles; NO se persiste
   velocidad: 200,       // ms por tick
   sim: null,            // simulación inicial (snapshot visual)
+  visInicio: null,      // snapshot del estado visual inicial del nivel: para restaurar el tablero al cerrar un overlay de fallo
   anim: null,           // animación en curso
   efectos: [],
   finalizado: false,
@@ -67,7 +69,7 @@ function sincronizarScroll() {
   gutter.scrollTop = editor.scrollTop;
 }
 
-editor.addEventListener('input', () => { actualizarGutter(); actualizarAutocompletar(); });
+editor.addEventListener('input', () => { actualizarGutter(); actualizarAutocompletar(); guardarBorrador(); });
 editor.addEventListener('scroll', sincronizarScroll);
 
 editor.addEventListener('keydown', (e) => {
@@ -86,6 +88,7 @@ editor.addEventListener('keydown', (e) => {
     const { selectionStart: ini, selectionEnd: fin } = editor;
     editor.setRangeText('    ', ini, fin, 'end');
     actualizarGutter();
+    guardarBorrador(); // setRangeText NO dispara el evento `input`: persistir el borrador a mano
     return;
   }
   // Ctrl+Enter ejecuta SIEMPRE (con el desplegable abierto o no)
@@ -113,6 +116,7 @@ editor.addEventListener('keydown', (e) => {
     if (texto.slice(inicioLinea, ini).trimEnd().endsWith(':')) sangria += '    ';
     editor.setRangeText('\n' + sangria, ini, editor.selectionEnd, 'end');
     actualizarGutter();
+    guardarBorrador(); // setRangeText NO dispara el evento `input`: persistir el borrador a mano
   }
   // Escape: cierra las sugerencias (el cierre de la ayuda vive en window)
   if (e.key === 'Escape' && acVisible) {
@@ -133,6 +137,26 @@ function cargarProgreso() {
 
 function guardarProgreso() {
   try { localStorage.setItem(CLAVE_PROGRESO, String(estado.progreso)); } catch { /* sin persistencia */ }
+}
+
+/* ---------------- Borrador del editor (por nivel) ---------------- */
+
+/* El contenido del editor se guarda por nivel (clave orbitapy-borrador-<id>)
+   cada vez que el jugador teclea, y se restaura al volver a ese nivel. Es
+   independiente del progreso: ni completar una misión ni borrar el progreso
+   eliminan el borrador, para no perder el código ya escrito. */
+function claveBorrador(idNivel) { return `orbitapy-borrador-${idNivel}`; }
+
+function guardarBorrador() {
+  const nv = NIVELES[estado.nivelActual];
+  try { localStorage.setItem(claveBorrador(nv.id), editor.value); } catch { /* sin persistencia */ }
+}
+
+function leerBorrador(idNivel) {
+  try {
+    const guardado = localStorage.getItem(claveBorrador(idNivel));
+    return guardado == null ? null : guardado;
+  } catch { return null; }
 }
 
 /* Capítulo de un nivel: niveles 0-5 → capítulo 1, niveles 6-11 → capítulo 2.
@@ -192,7 +216,10 @@ function seleccionarNivel(i) {
     zonaTeoria.classList.add('oculto');
   }
 
-  editor.value = nv.plantilla;
+  // Borrador por nivel: si el jugador ya había escrito algo aquí, se restaura;
+  // si no, se carga la plantilla del nivel.
+  const borrador = leerBorrador(nv.id);
+  editor.value = borrador != null ? borrador : nv.plantilla;
   actualizarGutter();
   ocultarAutocompletar();
   // Refresca el panel de ayuda con el capítulo del nuevo nivel
@@ -201,6 +228,9 @@ function seleccionarNivel(i) {
   construirAyuda(campoBuscar ? campoBuscar.value : '');
   estado.sim = new Simulacion({ ...nv.nivel, requisito: nv.requisito });
   estado.vis = visInicial(estado.sim);
+  // Invalida el snapshot inicial al cambiar de nivel: una restauración futura
+  // nunca puede usar el snapshot de otro nivel (se reasigna en cada ejecutar()).
+  estado.visInicio = null;
   actualizarHud();
   consolaLimpiar();
   consolaLinea(`Misión ${nv.id}: ${nv.nombre}. Escribe tu código y pulsa ▶ Ejecutar (Ctrl+Enter).`, 'sistema');
@@ -227,18 +257,21 @@ $('#btn-teoria-ejemplo').addEventListener('click', () => {
   if (!nv.teoria) return;
   editor.value = nv.teoria.ejemplo;
   actualizarGutter();
+  guardarBorrador(); // asignar .value no dispara `input`: persistir el borrador
   consolaLinea('Ejemplo cargado en el editor. Ejecútalo para ver qué hace (no resuelve la misión).', 'sistema');
 });
 
 $('#btn-restablecer').addEventListener('click', () => {
   editor.value = NIVELES[estado.nivelActual].plantilla;
   actualizarGutter();
+  guardarBorrador(); // el restablecimiento debe prevalecer sobre un borrador viejo
   consolaLinea('Código restablecido a la plantilla.', 'sistema');
 });
 
 $('#btn-solucion').addEventListener('click', () => {
   editor.value = NIVELES[estado.nivelActual].solucion;
   actualizarGutter();
+  guardarBorrador(); // asignar .value no dispara `input`: persistir el borrador
   consolaLinea('Solución cargada en el editor. ¡Estúdiala y pruébala!', 'sistema');
 });
 
@@ -288,6 +321,109 @@ $('#btn-reset-progreso').addEventListener('click', () => {
     ],
   });
 });
+
+/* ---------------- Sonido: síntesis Web Audio (sin archivos) ---------------- */
+
+/* Motor de sonido sintetizado: ningún archivo de audio, todo se genera con
+   osciladores. El AudioContext se crea de forma perezosa en el primer gesto
+   del usuario (click/keydown) o en la primera ejecución, y se reanuda si el
+   navegador lo deja en «suspended». Si el navegador no tiene AudioContext
+   (o algo falla), el juego sigue funcionando: sonar() es decorativo y nunca
+   lanza. Entrada única: sonar(nombre). */
+
+const audio = {
+  ctx: null,
+  habilitado: false,               // true tras el primer gesto/ejecución
+  silencioso: (() => {
+    try { return localStorage.getItem(CLAVE_SONIDO) === '1'; } catch { return false; }
+  })(),
+};
+
+function guardarSilencio() {
+  try { localStorage.setItem(CLAVE_SONIDO, audio.silencioso ? '1' : '0'); } catch { /* sin persistencia */ }
+}
+
+function reanudarAudio() {
+  if (audio.ctx && audio.ctx.state === 'suspended' && audio.ctx.resume) {
+    try {
+      const p = audio.ctx.resume();
+      if (p && p.catch) p.catch(() => { /* decorativo */ });
+    } catch { /* decorativo */ }
+  }
+}
+
+function habilitarAudio() {
+  if (audio.habilitado) return;
+  audio.habilitado = true;
+  try {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (Ctor) audio.ctx = new Ctor();
+  } catch { audio.ctx = null; }
+  reanudarAudio();
+}
+
+/* Nota breve con caída exponencial hacia un valor > 0 (rampa a 0 exacto es
+   inválido en Web Audio y provoca clics). Volúmenes bajos y duraciones cortas:
+   el sonido acompaña, no invade. */
+function nota(ctx, o) {
+  const t0 = ctx.currentTime + (o.atraso || 0);
+  const dur = o.dur;
+  const osc = ctx.createOscillator();
+  const gan = ctx.createGain();
+  osc.type = o.tipo || 'sine';
+  osc.frequency.setValueAtTime(o.freq, t0);
+  if (o.freqFin) osc.frequency.exponentialRampToValueAtTime(o.freqFin, t0 + dur);
+  gan.gain.setValueAtTime(o.vol, t0);
+  gan.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  osc.connect(gan);
+  gan.connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.02);
+}
+
+/* Catálogo de eventos sonoros. Cada receta es pura síntesis; si se añade un
+   evento nuevo, basta con registrarlo aquí y llamar a sonar('nombre'). */
+const TONOS = {
+  motor:    (c) => nota(c, { tipo: 'sawtooth', freq: 110, freqFin: 70, dur: 0.12, vol: 0.05 }),
+  minar:    (c) => nota(c, { tipo: 'triangle', freq: 660, freqFin: 990, dur: 0.13, vol: 0.09 }),
+  disparo:  (c) => nota(c, { tipo: 'square', freq: 880, freqFin: 220, dur: 0.15, vol: 0.06 }),
+  error:    (c) => {
+    nota(c, { tipo: 'square', freq: 165, freqFin: 82, dur: 0.3, vol: 0.09 });
+    nota(c, { tipo: 'square', freq: 110, freqFin: 55, dur: 0.3, vol: 0.05, atraso: 0.05 });
+  },
+  victoria: (c) => { [523, 659, 784].forEach((f, i) => nota(c, { tipo: 'triangle', freq: f, dur: 0.12, vol: 0.08, atraso: i * 0.11 })); },
+  mision:   (c) => { [523, 659, 784, 1047].forEach((f, i) => nota(c, { tipo: 'triangle', freq: f, dur: 0.18, vol: 0.09, atraso: i * 0.13 })); },
+  clic:     (c) => nota(c, { tipo: 'sine', freq: 880, dur: 0.06, vol: 0.06 }),
+};
+
+function sonar(nombre) {
+  if (audio.silencioso || !audio.habilitado || !audio.ctx) return;
+  const receta = TONOS[nombre];
+  if (!receta) return;
+  reanudarAudio();
+  try { receta(audio.ctx); } catch { /* el audio es decorativo: nunca rompe el juego */ }
+}
+
+function actualizarBotonSonido() {
+  const btn = $('#btn-sonido');
+  const mudo = audio.silencioso;
+  const accion = mudo ? 'Activar sonido' : 'Silenciar';
+  btn.textContent = mudo ? '🔇 Silencio' : '🔊 Sonido';
+  btn.title = accion;
+  btn.setAttribute('aria-label', accion);
+}
+
+function alternarSonido() {
+  habilitarAudio(); // el propio click es un gesto válido para crear el contexto
+  audio.silencioso = !audio.silencioso;
+  guardarSilencio();
+  actualizarBotonSonido();
+  if (!audio.silencioso) sonar('clic'); // feedback de que el sonido ha vuelto
+}
+
+$('#btn-sonido').addEventListener('click', alternarSonido);
+window.addEventListener('click', habilitarAudio);
+window.addEventListener('keydown', habilitarAudio);
 
 /* ---------------- Velocidad de animación ---------------- */
 
@@ -539,6 +675,7 @@ function aceptarAutocompletar(i) {
   editor.setRangeText(palabra, inicio, cursor, 'end');
   ocultarAutocompletar();
   actualizarGutter();
+  guardarBorrador(); // setRangeText NO dispara el evento `input`: persistir el borrador a mano
 }
 
 /* Ratón: listener sobre el contenedor (sobrevive a los innerHTML); un
@@ -552,6 +689,7 @@ autocompletar.addEventListener('click', (e) => {
 /* ---------------- Lienzo y dibujo ---------------- */
 
 const lienzo = $('#lienzo');
+const panelVuelo = $('.panel-vuelo'); // contenedor del canvas (HUD + lienzo + leyenda): objetivo del scroll al ejecutar
 const ctx = lienzo.getContext('2d');
 const motionOK = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1088,9 +1226,11 @@ function siguienteTick(agora) {
   anim.dur = duracionTick(tk);
 
   if (tk.tipo === 'mover') {
+    sonar('motor');
     estado.vis.nave.x = tk.hasta.x;
     estado.vis.nave.y = tk.hasta.y;
     if (tk.recogio) {
+      sonar('minar'); // recogida de estrella al volar por encima
       // Volar por encima de una estrella la recoge, pero NO da mineral:
       // el mineral solo lo suma el tick «minar» (ver rama siguiente).
       estado.vis.estrellas.delete(claveCelda(tk.recogio.x, tk.recogio.y));
@@ -1098,6 +1238,7 @@ function siguienteTick(agora) {
     }
   } else if (tk.tipo === 'minar') {
     // minar(): la nave no se mueve; quita la estrella y suma mineral al HUD
+    sonar('minar');
     estado.vis.estrellas.delete(claveCelda(tk.celda.x, tk.celda.y));
     estado.vis.recursos += 1;
     actualizarHud();
@@ -1110,6 +1251,7 @@ function siguienteTick(agora) {
     anim.angDelta = delta;
     estado.vis.nave.ang += delta;
   } else if (tk.tipo === 'disparo') {
+    sonar('disparo');
     tk._rocaQuita = false;
   } else if (tk.tipo === 'choque') {
     estado.efectos.push({
@@ -1166,9 +1308,22 @@ function pararAnimacion() {
   consolaLinea('Animación detenida.', 'sistema');
 }
 
+/* Restauración puramente VISUAL del tablero: vuelve estado.vis al snapshot
+   inicial del nivel (nave al inicio, estrellas/rocas originales, HUD a 0).
+   No reinicia la simulación: la próxima ejecución crea una Simulacion nueva
+   desde cero (ejecutar() reasigna estado.vis e estado.visInicio en cada run). */
+function restaurarInicio() {
+  if (!estado.visInicio) return;
+  estado.vis = estado.visInicio;
+  estado.efectos = [];
+  actualizarHud();
+  dibujar();
+}
+
 /* ---------------- Ejecutar el código del jugador ---------------- */
 
 function errorProgramacion(e) {
+  sonar('error');
   consolaLinea(`Error en la línea ${e.linea != null ? e.linea : '?'}: ${e.message}`, 'error');
   consolaLinea('Corrige el código y pulsa ▶ Ejecutar de nuevo (Ctrl+Enter).', 'sistema');
 }
@@ -1185,6 +1340,7 @@ function comprobarResultado(sim) {
   const recogidas = sim.estrellasRecogidas;
 
   if (gano) {
+    sonar('victoria');
     if (nv.id > estado.progreso) {
       estado.progreso = nv.id;
       guardarProgreso();
@@ -1198,6 +1354,7 @@ function comprobarResultado(sim) {
       botones.push(['Siguiente misión →', () => seleccionarNivel(estado.nivelActual + 1), true]);
     } else {
       mensaje += ' Has completado todas las misiones: ¡oficialmente sabes programar en Python!';
+      sonar('mision'); // cierre de la campaña completa
     }
     consolaLinea('✓ ¡Misión completada!', 'exito');
     mostrarOverlay({ titulo: '¡Misión completada!', mensaje, clase: 'exito', botones });
@@ -1208,7 +1365,7 @@ function comprobarResultado(sim) {
         titulo: 'Objetivo incompleto',
         mensaje: `Tu nave atracó en la base, pero la misión pedía más: ${sim.requisitoPendiente()}. Revisa el objetivo y vuelve a intentarlo.`,
         clase: 'fallo',
-        botones: [['↩ Reintentar', () => ocultarOverlay(), true]],
+        botones: [['↩ Reintentar', () => { ocultarOverlay(); restaurarInicio(); }, true]],
       });
       consolaLinea('Atracaste en la base, pero el objetivo está incompleto.', 'aviso');
     } else {
@@ -1216,14 +1373,31 @@ function comprobarResultado(sim) {
         titulo: 'Misión incompleta',
         mensaje: 'Tu nave no llegó al anillo de la base. Revisa tu código y vuelve a intentarlo.',
         clase: 'fallo',
-        botones: [['↩ Reintentar', () => ocultarOverlay(), true]],
+        botones: [['↩ Reintentar', () => { ocultarOverlay(); restaurarInicio(); }, true]],
       });
       consolaLinea('La nave no llegó a la base. Revisa tu código.', 'aviso');
     }
   }
 }
 
+/* En pantallas pequeñas (≤980px, la misma media query que el CSS) la rejilla
+   pone el panel de vuelo primero y deja el editor abajo: al empezar a
+   ejecutarse, la animación ocurriría fuera de la vista. Desplazamos el panel
+   al inicio de la vista; en escritorio no se toca el scroll. Guardas para
+   entornos sin scrollIntoView (los stubs de los tests) y respeto a
+   prefers-reduced-motion vía motionOK (smooth solo si el usuario lo permite). */
+function desplazarAAnimacion() {
+  if (!esMovil()) return;
+  if (!panelVuelo || !panelVuelo.scrollIntoView) return;
+  try {
+    panelVuelo.scrollIntoView({ behavior: motionOK ? 'smooth' : 'auto', block: 'start' });
+  } catch (e) { /* el scroll es cosmético: si el navegador lo rechaza, la ejecución sigue */ }
+}
+
 function ejecutar() {
+  // Ejecutar es siempre un gesto del usuario: primer punto válido para crear
+  // el AudioContext (además de click/keydown globales).
+  habilitarAudio();
   // Si había una animación en curso (p. ej. Ctrl+Enter durante la reproducción),
   // se descarta junto con su callback de fin y arranca una ejecución nueva
   // sin dejar estado colgado (botón, consola ni overlay).
@@ -1234,6 +1408,7 @@ function ejecutar() {
 
   const nv = NIVELES[estado.nivelActual];
   const sim = new Simulacion({ ...nv.nivel, requisito: nv.requisito });
+  estado.visInicio = visInicial(sim); // snapshot inicial (objetos independientes: la animación muta estado.vis in situ)
   estado.vis = visInicial(sim);
   estado.efectos = [];
   actualizarHud();
@@ -1253,14 +1428,21 @@ function ejecutar() {
     ast = parsear(editor.value);
   } catch (e) {
     actualizarBotonEjecutar();
-    if (e.esPy) { errorProgramacion(e); return; }
+    if (e.esPy) { errorProgramacion(e); return; } // error de parseo/tokenizado: NO hay scroll
     throw e;
   }
 
+  /* El parseo ha pasado: el programa empieza a ejecutarse (aunque falle en
+     tiempo de ejecución). En móvil llevamos el panel de vuelo a la vista. */
+  desplazarAAnimacion();
+
   try {
     interp.ejecutar(ast);
+    // Victory is only evaluated once the code has finished running cleanly.
+    sim.finalizar();
   } catch (e) {
     if (e instanceof PyJuegoError) {
+      sonar('error');
       const linea = e.linea != null ? ` (línea ${e.linea})` : '';
       consolaLinea(`✗ ${e.message}${linea}`, 'error');
       reproducir(sim.ticks, () => {
@@ -1269,7 +1451,7 @@ function ejecutar() {
           titulo: '¡Nave destrozada!',
           mensaje: e.message,
           clase: 'fallo',
-          botones: [['↩ Reintentar', () => ocultarOverlay(), true]],
+          botones: [['↩ Reintentar', () => { ocultarOverlay(); restaurarInicio(); }, true]],
         });
       });
       return;
@@ -1287,6 +1469,7 @@ function ejecutar() {
 function iniciar() {
   cargarProgreso();
   actualizarBotonDebug();
+  actualizarBotonSonido();
   configurarCanvas();
   construirAyuda();
   $('#btn-ejecutar').addEventListener('click', ejecutar);
